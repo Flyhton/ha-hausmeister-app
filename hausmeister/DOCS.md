@@ -13,7 +13,8 @@ Mehr ist nicht nötig.
 ## Wichtig
 
 - Die betreuende Person bekommt damit **weitreichenden Zugriff** auf dein Home Assistant,
-  einschließlich vollständiger Backups. Installiere die App nur, wenn du ihr vertraust.
+  einschließlich vollständiger Backups. Sie kann sich auch ein eigenes
+  Administratorkonto „Hausmeister“ anlegen, das du in der Benutzerliste siehst. Installiere die App nur, wenn du ihr vertraust.
 - Gib den Code an niemanden weiter.
 - Zum Beenden die App stoppen oder deinstallieren. Dann ist die Verbindung getrennt.
   Bereits erstellte Backups liegen weiterhin bei der betreuenden Person.
