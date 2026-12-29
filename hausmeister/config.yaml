@@ -1,0 +1,17 @@
+name: Hausmeister
+version: "0.1.0"
+slug: hausmeister
+description: Fernwartung und Backups durch eine Person deines Vertrauens
+url: https://github.com/Flyhton/ha-hausmeister-app
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+homeassistant_api: true
+hassio_api: true
+hassio_role: backup
+options:
+  code: ""
+schema:
+  code: password

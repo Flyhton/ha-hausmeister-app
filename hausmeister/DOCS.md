@@ -1,0 +1,19 @@
+# Hausmeister
+
+Mit dieser App kann eine Person deines Vertrauens dein Home Assistant betreuen:
+Zustand ansehen, Updates einspielen, Backups erstellen und wiederherstellen.
+
+## Einrichten
+
+1. Unter **Konfiguration** den Code einfügen, den du bekommen hast, und speichern.
+2. Auf **Starten** klicken und „Beim Booten starten“ sowie „Watchdog“ aktivieren.
+
+Mehr ist nicht nötig.
+
+## Wichtig
+
+- Die betreuende Person bekommt damit **weitreichenden Zugriff** auf dein Home Assistant,
+  einschließlich vollständiger Backups. Installiere die App nur, wenn du ihr vertraust.
+- Gib den Code an niemanden weiter.
+- Zum Beenden die App stoppen oder deinstallieren. Dann ist die Verbindung getrennt.
+  Bereits erstellte Backups liegen weiterhin bei der betreuenden Person.
