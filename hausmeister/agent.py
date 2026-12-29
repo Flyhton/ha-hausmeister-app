@@ -291,6 +291,18 @@ async def home_url(token):
         return "http://homeassistant:8123"
 
 
+async def enable_watchdog(token):
+    """Die Familie soll keinen Schalter suchen müssen: nach einem Absturz neu starten lassen."""
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post("http://supervisor/addons/self/options", json={"watchdog": True},
+                                    headers={"Authorization": f"Bearer {token}"}) as resp:
+                if resp.status != 200:
+                    log.warning("Watchdog konnte nicht eingeschaltet werden (HTTP %s)", resp.status)
+    except aiohttp.ClientError as err:
+        log.warning("Watchdog konnte nicht eingeschaltet werden (%s)", type(err).__name__)
+
+
 async def tunnel(token):
     env = {**os.environ, "TUNNEL_TOKEN": token}  # nicht als Argument, damit es nirgends auftaucht
     env.pop("SUPERVISOR_TOKEN", None)
@@ -318,6 +330,7 @@ async def main():
     runner = web.AppRunner(agent.build(), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", PORT).start()
+    await enable_watchdog(token)
     log.info("Hausmeister läuft")
     await tunnel(tunnel_token)
 

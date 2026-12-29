@@ -6,7 +6,7 @@ Zustand ansehen, Updates einspielen, Backups erstellen und wiederherstellen.
 ## Einrichten
 
 1. Unter **Konfiguration** den Code einfügen, den du bekommen hast, und speichern.
-2. Auf **Starten** klicken und „Beim Booten starten“ sowie „Watchdog“ aktivieren.
+2. Auf **Starten** klicken. Die App schaltet selbst ein, dass sie nach einem Absturz neu startet.
 
 Mehr ist nicht nötig.
 
