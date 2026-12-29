@@ -27,6 +27,9 @@ MAX_UPLOAD = 8 * 1024 ** 3
 REST = re.compile(r"api/(config|states|services/[a-z0-9_]+/[a-z0-9_]+"
                   r"|config/config_entries/entry/[A-Za-z0-9_]+/reload)")
 DOWNLOAD = re.compile(r"api/backup/download/([A-Za-z0-9_-]+)")
+# Befehle an den Supervisor lässt Home Assistant bei Apps nicht durch, die App stellt sie selbst.
+SUPERVISOR = {"get": re.compile(r"/(addons|host/info|core/stats|resolution/info|network/info)"),
+              "post": re.compile(r"/addons/[a-z0-9_]+/(restart|start)")}
 UPLOAD = re.compile(r"upload/([a-f0-9]{16,64})(/done)?")
 # Kopfzeilen, die nicht weitergereicht werden. Ohne X-Forwarded-For braucht
 # Home Assistant keinen Eintrag für vertrauenswürdige Proxys.
@@ -69,9 +72,9 @@ async def relay(source, target):
             await target.send_bytes(msg.data)
 
 
-async def pipe(client, server):
+async def pipe(client, server, upward=None):
     """Reicht in beide Richtungen durch, bis eine Seite auflegt."""
-    tasks = [asyncio.create_task(relay(client, server)), asyncio.create_task(relay(server, client))]
+    tasks = [asyncio.create_task(upward or relay(client, server)), asyncio.create_task(relay(server, client))]
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
@@ -152,8 +155,37 @@ class Agent:
             answer = await server.receive_json(timeout=30)
             await client.send_json(answer)
             if answer.get("type") == "auth_ok":
-                await pipe(client, server)
+                await pipe(client, server, self.commands(client, server))
         return client
+
+    async def commands(self, client, server):
+        async for msg in client:
+            if msg.type != aiohttp.WSMsgType.TEXT:
+                continue
+            try:
+                data = json.loads(msg.data)
+                kind = data.get("type")
+            except (ValueError, AttributeError):
+                continue
+            if kind == "supervisor/api":
+                await client.send_json(await self.ask_supervisor(data))
+            else:
+                await server.send_str(msg.data)
+
+    async def ask_supervisor(self, data):
+        method, endpoint = str(data.get("method", "get")).lower(), str(data.get("endpoint", ""))
+        answer = {"id": data.get("id"), "type": "result", "success": False}
+        if method not in SUPERVISOR or not SUPERVISOR[method].fullmatch(endpoint):
+            return {**answer, "error": {"message": "Nicht erlaubt"}}
+        try:
+            async with self.session.request(method, self.supervisor + endpoint, headers={**self.auth, "Accept-Encoding": "identity"},
+                                            timeout=aiohttp.ClientTimeout(total=300)) as resp:
+                body = json.loads(await resp.read())
+            if body.get("result") != "ok":
+                return {**answer, "error": {"message": str(body.get("message") or f"HTTP {resp.status}")}}
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError) as err:
+            return {**answer, "error": {"message": f"Supervisor nicht erreichbar ({type(err).__name__})"}}
+        return {**answer, "success": True, "result": body.get("data") or {}}
 
     async def chunk(self, request, upload):
         """Cloudflare begrenzt die Größe je Anfrage, deshalb kommt ein Backup in Stücken."""
