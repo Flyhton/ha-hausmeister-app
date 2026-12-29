@@ -94,6 +94,7 @@ class Agent:
         self.home = home
         self.workdir = Path(workdir or tempfile.gettempdir())
         self.session = None
+        self.restarting = None
 
     @property
     def auth(self):
@@ -123,6 +124,8 @@ class Agent:
             return await self.central_socket(request)
         if not self.matches(request.headers.get("Authorization", "").removeprefix("Bearer ")):
             raise web.HTTPUnauthorized
+        if request.method == "POST" and tail == "restart":
+            return await self.restart()
         if request.method == "GET" and (found := DOWNLOAD.fullmatch(tail)):
             url = f"{self.supervisor}/backups/{found[1]}/download"
             return await self.stream(request, url, self.auth)
@@ -134,6 +137,27 @@ class Agent:
                 headers["Content-Type"] = "application/json"
             return await self.stream(request, f"{self.supervisor}/core/{tail}", headers)
         raise web.HTTPNotFound
+
+    async def restart(self):
+        """Notfall: Neustart über den Supervisor, auch wenn Home Assistant nicht mehr antwortet."""
+        if not self.restarting or self.restarting.done():
+            self.restarting = asyncio.create_task(self.restart_core())
+        # Der Neustart dauert länger als Cloudflare wartet; nur sofortige Fehler werden gemeldet.
+        done, _ = await asyncio.wait([self.restarting], timeout=30)
+        if done and (error := self.restarting.result()):
+            raise web.HTTPBadGateway(text=error)
+        return web.json_response({"done": bool(done)})
+
+    async def restart_core(self):
+        try:
+            async with self.session.post(f"{self.supervisor}/core/restart",
+                                         headers={**self.auth, "Accept-Encoding": "identity"}) as resp:
+                body = json.loads(await resp.read())
+            if body.get("result") != "ok":
+                return str(body.get("message") or f"HTTP {resp.status}")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError) as err:
+            return f"Supervisor nicht erreichbar ({type(err).__name__})"
+        log.info("Home Assistant wurde neu gestartet")
 
     async def central_socket(self, request):
         client = web.WebSocketResponse(max_msg_size=0, heartbeat=30)

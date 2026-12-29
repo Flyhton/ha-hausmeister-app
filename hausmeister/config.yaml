@@ -1,5 +1,5 @@
 name: Hausmeister
-version: "0.2.0"
+version: "0.3.0"
 slug: hausmeister
 description: Fernwartung und Backups durch eine Person deines Vertrauens
 url: https://github.com/Flyhton/ha-hausmeister-app
