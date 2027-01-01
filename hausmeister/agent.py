@@ -23,13 +23,15 @@ PREFIX = "/_hausmeister"
 PORT = 8099  # nur innerhalb des App-Containers erreichbar
 CHUNK = 1024 * 1024
 MAX_UPLOAD = 8 * 1024 ** 3
+UPLOAD_WAIT = 30  # länger wartet Cloudflare nicht zuverlässig, danach fragt die Zentrale nach
 # Nur diese Pfade darf die Zentrale mit den Rechten der App aufrufen.
 REST = re.compile(r"api/(config|states|services/[a-z0-9_]+/[a-z0-9_]+"
                   r"|config/config_entries/entry/[A-Za-z0-9_]+/reload)")
+STATE = re.compile(r"api/states/[a-z0-9_]+\.[a-z0-9_]+")  # nur lesen: Stand eines laufenden Updates
 DOWNLOAD = re.compile(r"api/backup/download/([A-Za-z0-9_-]+)")
 # Befehle an den Supervisor lässt Home Assistant bei Apps nicht durch, die App stellt sie selbst.
 SUPERVISOR = {"get": re.compile(r"/(addons|host/info|core/stats|resolution/info|network/info)"),
-              "post": re.compile(r"/addons/[a-z0-9_]+/(restart|start)")}
+              "post": re.compile(r"/addons/[A-Za-z0-9_-]+/(restart|start)")}
 UPLOAD = re.compile(r"upload/([a-f0-9]{16,64})(/done)?")
 # Kopfzeilen, die nicht weitergereicht werden. Ohne X-Forwarded-For braucht
 # Home Assistant keinen Eintrag für vertrauenswürdige Proxys.
@@ -95,6 +97,7 @@ class Agent:
         self.workdir = Path(workdir or tempfile.gettempdir())
         self.session = None
         self.restarting = None
+        self.uploading = {}  # Kennung -> laufende Übergabe an den Supervisor
 
     @property
     def auth(self):
@@ -131,7 +134,7 @@ class Agent:
             return await self.stream(request, url, self.auth)
         if request.method == "POST" and (found := UPLOAD.fullmatch(tail)):
             return await (self.finish_upload(found[1]) if found[2] else self.chunk(request, found[1]))
-        if request.method in ("GET", "POST") and REST.fullmatch(tail):
+        if (request.method in ("GET", "POST") and REST.fullmatch(tail)) or (request.method == "GET" and STATE.fullmatch(tail)):
             headers = dict(self.auth)
             if request.content_type == "application/json":
                 headers["Content-Type"] = "application/json"
@@ -230,22 +233,36 @@ class Agent:
         return web.json_response({"size": size})
 
     async def finish_upload(self, upload):
+        """Übergibt die Datei dem Supervisor. Bei großen Backups dauert das länger als eine Anfrage."""
+        task = self.uploading.get(upload)
+        if not task:
+            if not (self.workdir / f"hm-{upload}.tar").exists():
+                raise web.HTTPNotFound(text="Nichts hochgeladen")
+            task = self.uploading[upload] = asyncio.create_task(self.hand_over(upload))
+        done, _ = await asyncio.wait([task], timeout=UPLOAD_WAIT)
+        if not done:
+            return web.json_response({"pending": True}, status=202)
+        self.uploading.pop(upload, None)
+        slug, error = task.result()
+        if error:
+            raise web.HTTPBadGateway(text=error)
+        return web.json_response({"backup_id": slug}, status=201)
+
+    async def hand_over(self, upload):
         path = self.workdir / f"hm-{upload}.tar"
-        if not path.exists():
-            raise web.HTTPNotFound(text="Nichts hochgeladen")
         try:
             with path.open("rb") as f:
                 form = aiohttp.FormData()
                 form.add_field("file", f, filename=path.name, content_type="application/x-tar")
                 async with self.session.post(f"{self.supervisor}/backups/new/upload",
-                                             data=form, headers=self.auth) as resp:
-                    body = await resp.read()
+                                             data=form, headers={**self.auth, "Accept-Encoding": "identity"}) as resp:
                     if resp.status != 200:
-                        raise web.HTTPBadGateway(text=f"Supervisor: HTTP {resp.status}")
-                    slug = json.loads(body)["data"]["slug"]
+                        return None, f"Supervisor: HTTP {resp.status}"
+                    return json.loads(await resp.read())["data"]["slug"], None
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, KeyError, TypeError) as err:
+            return None, f"Übergabe an den Supervisor gescheitert ({type(err).__name__})"
         finally:
             path.unlink(missing_ok=True)
-        return web.json_response({"backup_id": slug}, status=201)
 
     # ---------- Weiterleitung ----------
     async def passthrough(self, request):
